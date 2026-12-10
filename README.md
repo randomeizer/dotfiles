@@ -220,3 +220,60 @@ replacing the old cache, and a failed generation leaves the previous file intact
 Delete the relevant generated cache to force a refresh. Nushell preserves unknown
 user-managed autoload files. Noninteractive shells do not run these integrations
 or sync the config. Starship still runs as needed to render the prompt itself.
+
+## Tailscale policy API credentials
+
+The `tailscale-auth` Zsh function uses Swift and macOS Keychain to run a
+command with a short-lived service token. In a fresh checkout before deployment,
+use `swift scripts/tailscale-auth.swift` in place of `tailscale-auth` below.
+It requires Xcode or the Xcode Command Line Tools; it does not create credentials
+or modify policy.
+
+1. Run `tailscale-auth setup`. Sign in as a permitted tailnet administrator,
+   select **Credential > OAuth**, and create a client for policy automation.
+   Select **Policy file Write** (`policy_file`), **Devices posture attributes
+   Write** (`devices:posture_attributes`), and **Devices core Read**
+   (`devices:core:read`). Tailscale requires both device scopes for policy
+   write; posture write also grants device posture-attribute access. Avoid
+   unrelated scopes. For read/validate only, use `policy_file:read`,
+   `devices:posture_attributes:read`, and `devices:core:read` instead. The
+   normal credentials page is opened because no documented scope-preselection
+   URL or API was found. See [Tailscale scopes](https://tailscale.com/docs/reference/trust-credentials)
+   and [OAuth clients](https://tailscale.com/docs/features/oauth-clients).
+2. Before closing the credential page, save its ID and secret securely. Run
+   `tailscale-auth register` in your own terminal and enter them at the prompts;
+   the secret is hidden and neither value goes into shell history or chat. The
+   item is saved as `dotfiles.tailscale.oauth` / `policy` in the default macOS
+   Keychain. Re-register to replace it. Unlock the Keychain or approve access
+   if macOS prompts; denial or a locked store produces an error. Keychain access
+   permissions may depend on the executable and macOS configuration. An item
+   registered with the earlier Python version uses the same service and account;
+   macOS may request access again when Swift reads it. Check token issuance with
+   `tailscale-auth run -- /usr/bin/true`; this does not read or change policy.
+3. Run `tailscale-auth run -- your-command arg`. The child receives
+   `TAILSCALE_ACCESS_TOKEN`; adapt your script to read it from the environment.
+   For example, a Python script can read `os.environ['TAILSCALE_ACCESS_TOKEN']`
+   and supply it as a Bearer authorization header. Avoid shell tracing and
+   commands that print their environment, token, or authorization headers.
+   A child and its descendants can access the token; only run trusted commands.
+   A child cannot export the token back to the invoking shell.
+
+Each invocation requests a fresh token and checks the returned `expires_in`,
+reserving 60 seconds and accounting for request time. Tokens are kept in memory,
+not cached on disk. A long-running child does not receive an automatic renewal:
+rerun the command before its usable lifetime ends; API 401 responses can also
+indicate expiry or revocation. The client secret is long-lived: revoke the OAuth
+client on the Trust credentials page when no longer needed or compromised, then
+remove the local Keychain item in Keychain Access and any vault copies. A token
+request error reports its HTTP status without printing the response or secret.
+Policy API errors belong to the command you run. No refresh token is assumed.
+
+For access elsewhere, save the client ID and secret in a Bitwarden vault item
+using a trusted Bitwarden app; the vault can sync to another machine or phone.
+On another Mac, copy them from the unlocked vault into `tailscale-auth register`
+locally. Bitwarden CLI is practical but adds a separate login, vault unlock and
+session key, so it is not integrated here. A phone may approve supported device
+login requests, but that does not unlock the CLI vault: follow Bitwarden's
+[CLI login and unlock instructions](https://bitwarden.com/help/cli/) on that
+machine. API-key login alone does not decrypt the vault. Treat clipboard and
+vault access as sensitive and clear the clipboard after use.
